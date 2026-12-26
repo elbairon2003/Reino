@@ -9,17 +9,30 @@
 <style>
   html, body { margin:0; padding:0; height:100%; overflow:hidden; background:#2d5a27; touch-action:none; font-family:sans-serif; }
   canvas { display:block; }
-  #hud { position:fixed; top:8px; left:8px; color:#fff; font-size:18px; background:rgba(0,0,0,.45); padding:6px 10px; border-radius:8px; }
+  #hud { position:fixed; top:8px; left:8px; color:#fff; font-size:16px; background:rgba(0,0,0,.45); padding:6px 10px; border-radius:8px; }
+  #mochila { position:fixed; top:8px; right:8px; width:56px; height:56px; border-radius:12px; background:rgba(0,0,0,.55); border:2px solid #fff; color:#fff; font-size:13px; display:flex; align-items:center; justify-content:center; user-select:none; }
   #btn { position:fixed; right:24px; bottom:40px; width:90px; height:90px; border-radius:50%; background:rgba(255,255,255,.35); border:3px solid #fff; color:#fff; font-size:16px; display:flex; align-items:center; justify-content:center; user-select:none; }
+  #plantar { position:fixed; right:130px; bottom:60px; width:70px; height:70px; border-radius:50%; background:rgba(109,187,74,.5); border:3px solid #fff; color:#fff; font-size:14px; display:flex; align-items:center; justify-content:center; user-select:none; }
   #joy { position:fixed; left:24px; bottom:40px; width:130px; height:130px; border-radius:50%; background:rgba(255,255,255,.2); border:3px solid rgba(255,255,255,.6); }
   #knob { position:absolute; left:40px; top:40px; width:50px; height:50px; border-radius:50%; background:rgba(255,255,255,.7); }
+  #aviso { position:fixed; top:60px; left:50%; transform:translateX(-50%); color:#fff; background:rgba(0,0,0,.6); padding:6px 12px; border-radius:8px; font-size:15px; display:none; }
+  #panel { position:fixed; inset:0; background:rgba(0,0,0,.8); color:#fff; display:none; padding:20px; box-sizing:border-box; overflow:auto; }
+  #panel h2 { margin:0 0 10px 0; }
+  #panel .fila { display:flex; justify-content:space-between; align-items:center; background:rgba(255,255,255,.12); border-radius:10px; padding:10px 14px; margin:8px 0; font-size:17px; }
+  #panel button { font-size:16px; padding:8px 14px; border-radius:8px; border:none; background:#6dbb4a; color:#000; }
+  #panel button:disabled { background:#555; color:#999; }
+  #cerrar { background:#c0392b !important; color:#fff !important; margin-top:14px; }
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="hud">Madera: 0 | Piedra: 0</div>
+<div id="hud"></div>
+<div id="mochila">Mochila</div>
+<div id="aviso"></div>
 <div id="joy"><div id="knob"></div></div>
+<div id="plantar">Plantar</div>
 <div id="btn">Recolectar</div>
+<div id="panel"></div>
 <script>
 const cv = document.getElementById('c');
 const ctx = cv.getContext('2d');
@@ -27,26 +40,41 @@ function resize(){ cv.width = innerWidth; cv.height = innerHeight; }
 addEventListener('resize', resize); resize();
 
 const MAP = 3000;
-const MAX_ARBOLES = 450;
 const objs = [];
 
-// Arboles: crecen solos. etapas: 0 = brote, 1 = joven, 2 = adulto
-function nuevoArbol(etapa){
-  return { type:'arbol', x:Math.random()*MAP, y:Math.random()*MAP, etapa:etapa, crece:Math.random()*600 + 600, hp:3 };
+// Arboles: etapa 0 = brote, 1 = joven, 2 = adulto. Los plantados crecen solos.
+function nuevoArbol(x, y, etapa){
+  return { type:'arbol', x:x, y:y, etapa:etapa, crece:600 + Math.random()*600, hp:4 };
 }
-for (let i = 0; i < 350; i++) objs.push(nuevoArbol(2));
+for (let i = 0; i < 350; i++) objs.push(nuevoArbol(Math.random()*MAP, Math.random()*MAP, 2));
 
-// Piedras: son nodos fijos que se agotan y se recargan solos
-function nuevaVeta(){
-  return { type:'veta', x:Math.random()*MAP, y:Math.random()*MAP, carga:4, recarga:0 };
+// Piedras grandes: se pican con pico, desaparecen y reaparecen en otro lugar
+function nuevaPiedra(){
+  return { type:'piedra', x:Math.random()*MAP, y:Math.random()*MAP, hp:5 };
 }
-for (let i = 0; i < 160; i++) objs.push(nuevaVeta());
+for (let i = 0; i < 160; i++) objs.push(nuevaPiedra());
+let piedrasPendientes = [];
+
+// Ramas y piedritas en el suelo: se recogen con las manos
+for (let i = 0; i < 300; i++) objs.push({ type:'rama', x:Math.random()*MAP, y:Math.random()*MAP });
+for (let i = 0; i < 300; i++) objs.push({ type:'piedrita', x:Math.random()*MAP, y:Math.random()*MAP });
 
 // Jugador: aparece en un lugar al azar en cada partida
 const p = { x: 200 + Math.random()*(MAP-400), y: 200 + Math.random()*(MAP-400), r:14, speed:3 };
-const inv = { madera:0, piedra:0 };
+const inv = { madera:0, piedra:0, semillas:1, ramas:0, piedritas:0, hacha:false, pico:false };
 
-function actualizarHud(){ document.getElementById('hud').textContent = 'Madera: ' + inv.madera + ' | Piedra: ' + inv.piedra; }
+function actualizarHud(){
+  const h = document.getElementById('hud');
+  h.textContent = 'Madera ' + inv.madera + ' | Piedra ' + inv.piedra + ' | Ramas ' + inv.ramas + ' | Piedritas ' + inv.piedritas + ' | Semillas ' + inv.semillas;
+}
+actualizarHud();
+
+let avisoT = null;
+function aviso(t){
+  const a = document.getElementById('aviso');
+  a.textContent = t; a.style.display = 'block';
+  clearTimeout(avisoT); avisoT = setTimeout(() => a.style.display = 'none', 1800);
+}
 
 // Joystick
 const joy = document.getElementById('joy'), knob = document.getElementById('knob');
@@ -70,19 +98,31 @@ function recolectar(){
   if (cooldown > 0) return;
   let best = null, bd = 60;
   for (const o of objs){
-    if (o.type === 'arbol' && o.etapa < 2) continue;      // solo se talan los adultos
-    if (o.type === 'veta' && o.carga <= 0) continue;      // vetas agotadas no sirven
+    if (o.type === 'arbol' && o.etapa < 2) continue;
     const d = Math.hypot(o.x - p.x, o.y - p.y);
     if (d < bd){ bd = d; best = o; }
   }
   if (!best) return;
+
+  // cosas del suelo: se recogen directo
+  if (best.type === 'rama'){ objs.splice(objs.indexOf(best), 1); inv.ramas++; cooldown = 10; actualizarHud(); return; }
+  if (best.type === 'piedrita'){ objs.splice(objs.indexOf(best), 1); inv.piedritas++; cooldown = 10; actualizarHud(); return; }
+
+  // arboles y piedras grandes necesitan herramienta
+  if (best.type === 'arbol' && !inv.hacha){ aviso('Necesitas un hacha'); cooldown = 20; return; }
+  if (best.type === 'piedra' && !inv.pico){ aviso('Necesitas un pico'); cooldown = 20; return; }
+
   cooldown = 15;
-  if (best.type === 'arbol'){
-    best.hp--;
-    if (best.hp <= 0){ inv.madera += 3; best.etapa = 0; best.hp = 3; best.crece = 600 + Math.random()*600; }
-  } else {
-    best.carga--; inv.piedra += 1;
-    if (best.carga <= 0) best.recarga = 1800;
+  best.hp--;
+  if (best.hp <= 0){
+    objs.splice(objs.indexOf(best), 1);
+    if (best.type === 'arbol'){
+      inv.madera += 3;
+      if (Math.random() < 0.5) inv.semillas++;
+    } else {
+      inv.piedra += 2;
+      piedrasPendientes.push(1800 + Math.random()*1800);
+    }
   }
   actualizarHud();
 }
@@ -90,9 +130,45 @@ const btn = document.getElementById('btn');
 btn.addEventListener('touchstart', e => { e.preventDefault(); recolectar(); });
 btn.addEventListener('mousedown', recolectar);
 
+// Boton plantar
+function plantar(){
+  if (inv.semillas <= 0) return;
+  inv.semillas--;
+  objs.push(nuevoArbol(p.x, p.y + 20, 0));
+  actualizarHud();
+}
+const bp = document.getElementById('plantar');
+bp.addEventListener('touchstart', e => { e.preventDefault(); plantar(); });
+bp.addEventListener('mousedown', plantar);
+
+// Mochila e inventario con fabricacion
+const panel = document.getElementById('panel');
+function abrirMochila(){
+  panel.style.display = 'block';
+  const puedeHacha = !inv.hacha && inv.ramas >= 2 && inv.piedritas >= 2;
+  const puedePico = !inv.pico && inv.ramas >= 2 && inv.piedritas >= 2;
+  panel.innerHTML =
+    '<h2>Inventario</h2>' +
+    '<div class="fila"><span>Madera</span><b>' + inv.madera + '</b></div>' +
+    '<div class="fila"><span>Piedra</span><b>' + inv.piedra + '</b></div>' +
+    '<div class="fila"><span>Ramas</span><b>' + inv.ramas + '</b></div>' +
+    '<div class="fila"><span>Piedritas</span><b>' + inv.piedritas + '</b></div>' +
+    '<div class="fila"><span>Semillas</span><b>' + inv.semillas + '</b></div>' +
+    '<div class="fila"><span>Hacha</span><b>' + (inv.hacha ? 'Si' : 'No') + '</b></div>' +
+    '<div class="fila"><span>Pico</span><b>' + (inv.pico ? 'Si' : 'No') + '</b></div>' +
+    '<h2>Fabricar</h2>' +
+    '<div class="fila"><span>Hacha: 2 ramas + 2 piedritas</span><button id="fHacha"' + (puedeHacha ? '' : ' disabled') + '>' + (inv.hacha ? 'Ya la tienes' : 'Fabricar') + '</button></div>' +
+    '<div class="fila"><span>Pico: 2 ramas + 2 piedritas</span><button id="fPico"' + (puedePico ? '' : ' disabled') + '>' + (inv.pico ? 'Ya lo tienes' : 'Fabricar') + '</button></div>' +
+    '<button id="cerrar">Cerrar</button>';
+  document.getElementById('cerrar').onclick = () => { panel.style.display = 'none'; };
+  document.getElementById('fHacha').onclick = () => { if (puedeHacha){ inv.ramas -= 2; inv.piedritas -= 2; inv.hacha = true; actualizarHud(); abrirMochila(); } };
+  document.getElementById('fPico').onclick = () => { if (puedePico){ inv.ramas -= 2; inv.piedritas -= 2; inv.pico = true; actualizarHud(); abrirMochila(); } };
+}
+document.getElementById('mochila').addEventListener('click', abrirMochila);
+
 // Teclado para probar en computador
 const keys = {};
-addEventListener('keydown', e => { keys[e.key] = true; if (e.key === ' ') recolectar(); });
+addEventListener('keydown', e => { keys[e.key] = true; if (e.key === ' ') recolectar(); if (e.key === 'p') plantar(); if (e.key === 'i') abrirMochila(); });
 addEventListener('keyup', e => keys[e.key] = false);
 
 function update(){
@@ -103,17 +179,13 @@ function update(){
   p.y = Math.max(0, Math.min(MAP, p.y + dy*p.speed));
   if (cooldown > 0) cooldown--;
 
-  let arboles = 0;
   for (const o of objs){
-    if (o.type === 'arbol'){
-      arboles++;
-      if (o.etapa < 2){ o.crece--; if (o.crece <= 0){ o.etapa++; o.crece = 600 + Math.random()*600; } }
-    } else if (o.type === 'veta' && o.carga <= 0){
-      o.recarga--; if (o.recarga <= 0) o.carga = 4;
-    }
+    if (o.type === 'arbol' && o.etapa < 2){ o.crece--; if (o.crece <= 0){ o.etapa++; o.crece = 600 + Math.random()*600; } }
   }
-  // de vez en cuando nace un brote nuevo en un lugar al azar
-  if (arboles < MAX_ARBOLES && Math.random() < 0.01) objs.push(nuevoArbol(0));
+  for (let i = piedrasPendientes.length - 1; i >= 0; i--){
+    piedrasPendientes[i]--;
+    if (piedrasPendientes[i] <= 0){ objs.push(nuevaPiedra()); piedrasPendientes.splice(i, 1); }
+  }
 }
 
 function draw(){
@@ -129,10 +201,13 @@ function draw(){
       if (o.etapa === 0){ ctx.fillStyle = '#6dbb4a'; ctx.fillRect(sx-2, sy-6, 4, 10); }
       else if (o.etapa === 1){ ctx.fillStyle = '#5b3a1e'; ctx.fillRect(sx-3, sy, 6, 12); ctx.fillStyle = '#3a8a2a'; ctx.beginPath(); ctx.arc(sx, sy-3, 11, 0, 7); ctx.fill(); }
       else { ctx.fillStyle = '#5b3a1e'; ctx.fillRect(sx-4, sy, 8, 18); ctx.fillStyle = '#1f5a1f'; ctx.beginPath(); ctx.arc(sx, sy-4, 18, 0, 7); ctx.fill(); }
+    } else if (o.type === 'piedra'){
+      ctx.fillStyle = '#8a8a8a'; ctx.beginPath(); ctx.arc(sx, sy, 15, 0, 7); ctx.fill();
+      ctx.fillStyle = '#b5b5b5'; ctx.beginPath(); ctx.arc(sx-4, sy-4, 5, 0, 7); ctx.fill();
+    } else if (o.type === 'rama'){
+      ctx.strokeStyle = '#7a4a22'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(sx-7, sy+3); ctx.lineTo(sx+7, sy-3); ctx.stroke(); ctx.lineWidth = 1;
     } else {
-      const llena = o.carga > 0;
-      ctx.fillStyle = llena ? '#8a8a8a' : '#4a4a4a'; ctx.beginPath(); ctx.arc(sx, sy, llena ? 15 : 10, 0, 7); ctx.fill();
-      if (llena){ ctx.fillStyle = '#b5b5b5'; ctx.beginPath(); ctx.arc(sx-4, sy-4, 5, 0, 7); ctx.fill(); }
+      ctx.fillStyle = '#9a9a9a'; ctx.beginPath(); ctx.arc(sx, sy, 4, 0, 7); ctx.fill();
     }
   }
   ctx.fillStyle = '#f2c28b'; ctx.beginPath(); ctx.arc(cv.width/2, cv.height/2 - 10, 9, 0, 7); ctx.fill();
