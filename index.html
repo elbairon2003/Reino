@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#2d5a27">
+<link rel="manifest" href="manifest.json">
+<title>Reino</title>
+<style>
+  html, body { margin:0; padding:0; height:100%; overflow:hidden; background:#2d5a27; touch-action:none; font-family:sans-serif; }
+  canvas { display:block; }
+  #hud { position:fixed; top:8px; left:8px; color:#fff; font-size:18px; background:rgba(0,0,0,.45); padding:6px 10px; border-radius:8px; }
+  #btn { position:fixed; right:24px; bottom:40px; width:90px; height:90px; border-radius:50%; background:rgba(255,255,255,.35); border:3px solid #fff; color:#fff; font-size:16px; display:flex; align-items:center; justify-content:center; user-select:none; }
+  #joy { position:fixed; left:24px; bottom:40px; width:130px; height:130px; border-radius:50%; background:rgba(255,255,255,.2); border:3px solid rgba(255,255,255,.6); }
+  #knob { position:absolute; left:40px; top:40px; width:50px; height:50px; border-radius:50%; background:rgba(255,255,255,.7); }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud">Madera: 0 | Piedra: 0</div>
+<div id="joy"><div id="knob"></div></div>
+<div id="btn">Recolectar</div>
+<script>
+const cv = document.getElementById('c');
+const ctx = cv.getContext('2d');
+function resize(){ cv.width = innerWidth; cv.height = innerHeight; }
+addEventListener('resize', resize); resize();
+
+const MAP = 3000;
+const MAX_ARBOLES = 450;
+const objs = [];
+
+// Arboles: crecen solos. etapas: 0 = brote, 1 = joven, 2 = adulto
+function nuevoArbol(etapa){
+  return { type:'arbol', x:Math.random()*MAP, y:Math.random()*MAP, etapa:etapa, crece:Math.random()*600 + 600, hp:3 };
+}
+for (let i = 0; i < 350; i++) objs.push(nuevoArbol(2));
+
+// Piedras: son nodos fijos que se agotan y se recargan solos
+function nuevaVeta(){
+  return { type:'veta', x:Math.random()*MAP, y:Math.random()*MAP, carga:4, recarga:0 };
+}
+for (let i = 0; i < 160; i++) objs.push(nuevaVeta());
+
+// Jugador: aparece en un lugar al azar en cada partida
+const p = { x: 200 + Math.random()*(MAP-400), y: 200 + Math.random()*(MAP-400), r:14, speed:3 };
+const inv = { madera:0, piedra:0 };
+
+function actualizarHud(){ document.getElementById('hud').textContent = 'Madera: ' + inv.madera + ' | Piedra: ' + inv.piedra; }
+
+// Joystick
+const joy = document.getElementById('joy'), knob = document.getElementById('knob');
+let dir = { x:0, y:0 }, joyId = null;
+function moveJoy(t){
+  const r = joy.getBoundingClientRect();
+  let dx = t.clientX - (r.left + r.width/2), dy = t.clientY - (r.top + r.height/2);
+  const d = Math.hypot(dx, dy), max = 50;
+  if (d > max){ dx = dx/d*max; dy = dy/d*max; }
+  knob.style.left = (40 + dx) + 'px'; knob.style.top = (40 + dy) + 'px';
+  dir.x = dx/max; dir.y = dy/max;
+}
+joy.addEventListener('touchstart', e => { e.preventDefault(); joyId = e.changedTouches[0].identifier; moveJoy(e.changedTouches[0]); });
+joy.addEventListener('touchmove', e => { e.preventDefault(); for (const t of e.changedTouches) if (t.identifier === joyId) moveJoy(t); });
+function endJoy(e){ for (const t of e.changedTouches) if (t.identifier === joyId){ joyId = null; dir.x = dir.y = 0; knob.style.left = '40px'; knob.style.top = '40px'; } }
+joy.addEventListener('touchend', endJoy); joy.addEventListener('touchcancel', endJoy);
+
+// Boton recolectar
+let cooldown = 0;
+function recolectar(){
+  if (cooldown > 0) return;
+  let best = null, bd = 60;
+  for (const o of objs){
+    if (o.type === 'arbol' && o.etapa < 2) continue;      // solo se talan los adultos
+    if (o.type === 'veta' && o.carga <= 0) continue;      // vetas agotadas no sirven
+    const d = Math.hypot(o.x - p.x, o.y - p.y);
+    if (d < bd){ bd = d; best = o; }
+  }
+  if (!best) return;
+  cooldown = 15;
+  if (best.type === 'arbol'){
+    best.hp--;
+    if (best.hp <= 0){ inv.madera += 3; best.etapa = 0; best.hp = 3; best.crece = 600 + Math.random()*600; }
+  } else {
+    best.carga--; inv.piedra += 1;
+    if (best.carga <= 0) best.recarga = 1800;
+  }
+  actualizarHud();
+}
+const btn = document.getElementById('btn');
+btn.addEventListener('touchstart', e => { e.preventDefault(); recolectar(); });
+btn.addEventListener('mousedown', recolectar);
+
+// Teclado para probar en computador
+const keys = {};
+addEventListener('keydown', e => { keys[e.key] = true; if (e.key === ' ') recolectar(); });
+addEventListener('keyup', e => keys[e.key] = false);
+
+function update(){
+  let dx = dir.x, dy = dir.y;
+  if (keys['ArrowLeft']||keys['a']) dx = -1; if (keys['ArrowRight']||keys['d']) dx = 1;
+  if (keys['ArrowUp']||keys['w']) dy = -1; if (keys['ArrowDown']||keys['s']) dy = 1;
+  p.x = Math.max(0, Math.min(MAP, p.x + dx*p.speed));
+  p.y = Math.max(0, Math.min(MAP, p.y + dy*p.speed));
+  if (cooldown > 0) cooldown--;
+
+  let arboles = 0;
+  for (const o of objs){
+    if (o.type === 'arbol'){
+      arboles++;
+      if (o.etapa < 2){ o.crece--; if (o.crece <= 0){ o.etapa++; o.crece = 600 + Math.random()*600; } }
+    } else if (o.type === 'veta' && o.carga <= 0){
+      o.recarga--; if (o.recarga <= 0) o.carga = 4;
+    }
+  }
+  // de vez en cuando nace un brote nuevo en un lugar al azar
+  if (arboles < MAX_ARBOLES && Math.random() < 0.01) objs.push(nuevoArbol(0));
+}
+
+function draw(){
+  const cx = p.x - cv.width/2, cy = p.y - cv.height/2;
+  ctx.fillStyle = '#3f7d34'; ctx.fillRect(0, 0, cv.width, cv.height);
+  ctx.strokeStyle = 'rgba(0,0,0,.06)';
+  for (let x = -(cx % 100); x < cv.width; x += 100){ ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,cv.height); ctx.stroke(); }
+  for (let y = -(cy % 100); y < cv.height; y += 100){ ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(cv.width,y); ctx.stroke(); }
+  for (const o of objs){
+    const sx = o.x - cx, sy = o.y - cy;
+    if (sx < -40 || sy < -40 || sx > cv.width+40 || sy > cv.height+40) continue;
+    if (o.type === 'arbol'){
+      if (o.etapa === 0){ ctx.fillStyle = '#6dbb4a'; ctx.fillRect(sx-2, sy-6, 4, 10); }
+      else if (o.etapa === 1){ ctx.fillStyle = '#5b3a1e'; ctx.fillRect(sx-3, sy, 6, 12); ctx.fillStyle = '#3a8a2a'; ctx.beginPath(); ctx.arc(sx, sy-3, 11, 0, 7); ctx.fill(); }
+      else { ctx.fillStyle = '#5b3a1e'; ctx.fillRect(sx-4, sy, 8, 18); ctx.fillStyle = '#1f5a1f'; ctx.beginPath(); ctx.arc(sx, sy-4, 18, 0, 7); ctx.fill(); }
+    } else {
+      const llena = o.carga > 0;
+      ctx.fillStyle = llena ? '#8a8a8a' : '#4a4a4a'; ctx.beginPath(); ctx.arc(sx, sy, llena ? 15 : 10, 0, 7); ctx.fill();
+      if (llena){ ctx.fillStyle = '#b5b5b5'; ctx.beginPath(); ctx.arc(sx-4, sy-4, 5, 0, 7); ctx.fill(); }
+    }
+  }
+  ctx.fillStyle = '#f2c28b'; ctx.beginPath(); ctx.arc(cv.width/2, cv.height/2 - 10, 9, 0, 7); ctx.fill();
+  ctx.fillStyle = '#c0392b'; ctx.fillRect(cv.width/2 - 8, cv.height/2 - 1, 16, 18);
+  ctx.strokeStyle = '#000'; ctx.lineWidth = 4; ctx.strokeRect(-cx, -cy, MAP, MAP); ctx.lineWidth = 1;
+}
+
+function loop(){ update(); draw(); requestAnimationFrame(loop); }
+loop();
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
