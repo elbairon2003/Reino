@@ -180,6 +180,22 @@ function lago(i,j){
   return guardados[k];
 }
 function agua(x,y,borde=0){ const l = lago(Math.floor(x/Z),Math.floor(y/Z)); return !!l && Math.hypot((x-l.x)/(l.rx+borde),(y-l.y)/(l.ry+borde)) < 1; }
+const sitios = {};
+function sitio(i,j){
+  const k = i+','+j;
+  if (k in sitios) return sitios[k];
+  const v = Math.sin(i*269.5+j*183.3)*43758.5453, h = v-Math.floor(v);
+  if (h > .06 || lago(i,j)) return sitios[k] = null;
+  const x = (i+.5)*Z, y = (j+.5)*Z, l = [], m = (type,dx,dy) => l.push({type, x:x+dx, y:y+dy});
+  if (h < .01){
+    for (let a=-160;a<=160;a+=40){ m('muralla',a,-130); if (Math.abs(a)>40) m('muralla',a,130); }
+    for (let b=-90;b<=90;b+=40){ m('muralla',-160,b); m('muralla',160,b); }
+    m('torre',0,-60); m('npc',0,30);
+  } else { m('cabana',-120,-70); m('cabana',110,-80); m('cabana',-100,100); m('cabana',120,90); m('fogata',0,0); m('npc',35,20); m('npc',-60,30); }
+  return sitios[k] = {tipo: h < .01 ? 'castillo' : 'aldea', x, y, l};
+}
+function cercanos(x,y){ const s = sitio(Math.floor(x/Z),Math.floor(y/Z)); return s ? s.l : []; }
+const solido = (x,y) => agua(x,y) || [objs, cercanos(x,y)].some(l => l.some(o => o.type === 'muralla' && Math.abs(o.x-x) < 24 && Math.abs(o.y-y) < 18));
 function generar(i,j){
   let a = i*73856093 ^ j*19349663 ^ 12345;
   const r = () => { a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a>>>15, 1|a); t = t + Math.imul(t ^ t>>>7, 61|t) ^ t; return ((t ^ t>>>14)>>>0)/4294967296; };
@@ -198,15 +214,15 @@ function cargarZona(){
     const k = a+','+b; nuevas[k] = cambios[k] || cargadas[k] || generar(a,b);
   }
   cargadas = nuevas; objs.length = 0;
-  for (const k in cargadas) for (const o of cargadas[k]) if (!agua(o.x,o.y,20)) objs.push(o);
+  for (const k in cargadas) for (const o of cargadas[k]) if (!agua(o.x,o.y,20) && !(sitio(Math.floor(o.x/Z),Math.floor(o.y/Z)) && Math.hypot(o.x%Z-Z/2,o.y%Z-Z/2) < 230 && !obras[o.type])) objs.push(o);
 }
 function zona(k){ if (!cambios[k]){ const [a,b] = k.split(',').map(Number); cambios[k] = cargadas[k] || generar(a,b); } return cambios[k]; }
 function poner(o){ const k = llave(o); zona(k).push(o); if (cargadas[k]) objs.push(o); }
 function sacar(o){ for (const k in cargadas){ const i = cargadas[k].indexOf(o); if (i >= 0){ zona(k).splice(i,1); break; } } objs.splice(objs.indexOf(o),1); }
 
 const p = {x:az(200,MAP-200), y:az(200,MAP-200), mira:1, paso:0, usa:null, accion:0};
-const inv = {madera:0, piedra:0, semillas:1, ramas:0, piedritas:0, bayas:0, carne:0, flechas:0, arco:false, hacha:false, pico:false};
-function hud(){ $('hud').textContent = 'Madera '+inv.madera+' · Piedra '+inv.piedra+' · Ramas '+inv.ramas+' · Piedritas '+inv.piedritas+' · Semillas '+inv.semillas+' · Bayas '+inv.bayas+' · Carne '+inv.carne+' · Flechas '+inv.flechas; }
+const inv = {madera:0, piedra:0, semillas:1, ramas:0, piedritas:0, bayas:0, carne:0, flechas:0, monedas:0, hierro:0, espada:false, armadura:false, arco:false, hacha:false, pico:false};
+function hud(){ $('hud').textContent = 'Madera '+inv.madera+' · Piedra '+inv.piedra+' · Ramas '+inv.ramas+' · Piedritas '+inv.piedritas+' · Semillas '+inv.semillas+' · Bayas '+inv.bayas+' · Carne '+inv.carne+' · Flechas '+inv.flechas+' · Monedas '+inv.monedas; }
 hud();
 let avisoT;
 function aviso(t){ $('aviso').textContent = t; $('aviso').style.display = 'block'; clearTimeout(avisoT); avisoT = setTimeout(() => $('aviso').style.display = 'none', 1800); }
@@ -230,8 +246,11 @@ $('mas').onclick = () => zoom = Math.min(1.4, zoom+.15);
 $('menos').onclick = () => zoom = Math.max(.55, zoom-.15);
 function recolectar(){
   if (espera > 0) return;
+  const en = fauna.find(a => a.t === 'bandido' && Math.hypot(a.x-p.x,a.y-p.y) < 60);
+  if (en){ espera = 25; p.accion = 20; p.mira = en.x < p.x ? -1 : 1; golpear(en, inv.espada ? 3 : 1); return; }
+  if (cercanos(p.x,p.y).some(n => n.type === 'npc' && Math.hypot(n.x-p.x,n.y-p.y) < 70)) return comerciar();
   let o = null, bd = 60;
-  for (const c of objs){ if (c.type === 'cabana' || c.type === 'fogata') continue; if (c.type === 'arbol' && c.etapa < 2) continue; const d = Math.hypot(c.x-p.x, c.y-p.y); if (d < bd){ bd = d; o = c; } }
+  for (const c of objs){ if (obras[c.type]) continue; if (c.type === 'arbol' && c.etapa < 2) continue; const d = Math.hypot(c.x-p.x, c.y-p.y); if (d < bd){ bd = d; o = c; } }
   if (!o){ if (agua(p.x,p.y,35)){ st.sed = Math.min(100,st.sed+25); espera = 30; aviso('Bebiste agua'); } return; }
   const quitar = () => sacar(o);
   espera = 15;
@@ -267,27 +286,29 @@ const lista = (id,nombre,req,ok) => '<div class="fila"><span>'+nombre+': '+texto
 function mochila(){
   const cas = (n,v,img) => '<div class="cas">'+(img?'<img src="'+(img.toDataURL ? img.toDataURL() : img.src)+'">':'')+'<b>'+v+'</b>'+n+'</div>';
   const herr = {ramas:2, piedritas:2};
-  abrir('Inventario', '<div class="rej">'+cas('Madera',inv.madera,arboles[0])+cas('Piedra',inv.piedra,rocas[0])+cas('Ramas',inv.ramas,rama)+cas('Piedritas',inv.piedritas,chicas[0])+cas('Semillas',inv.semillas)+cas('Bayas',inv.bayas,baya)+cas('Carne',inv.carne)+cas('Flechas',inv.flechas)+cas('Arco',inv.arco?'Sí':'No')+cas('Hacha',inv.hacha?'Sí':'No',hachaImg)+cas('Pico',inv.pico?'Sí':'No',picoImg)+'</div><button id="comer"'+(inv.bayas?'':' disabled')+'>Comer bayas</button><button id="asada"'+(inv.carne?'':' disabled')+'>Comer carne</button><h3>Fabricar</h3>'+lista('f_arco','Arco',{ramas:3,madera:2},!inv.arco&&paga({ramas:3,madera:2}))+lista('f_flechas','5 flechas',{ramas:1,piedritas:1},paga({ramas:1,piedritas:1}))+lista('f_hacha','Hacha',herr,!inv.hacha&&paga(herr))+lista('f_pico','Pico',herr,!inv.pico&&paga(herr)));
+  const forja = cerca('herreria'), obj = {hierro:{piedra:5,madera:2}, espada:{hierro:3,madera:2}, armadura:{hierro:5}};
+  abrir('Inventario', (forja ? '<h3>Herrería</h3>'+lista('h_hierro','Fundir hierro',obj.hierro,paga(obj.hierro))+lista('h_espada','Espada',obj.espada,!inv.espada&&paga(obj.espada))+lista('h_armadura','Armadura',obj.armadura,!inv.armadura&&paga(obj.armadura)) : '<p>Para forjar, acércate a una herrería.</p>')+'<p>Hierro: '+inv.hierro+' · Espada: '+(inv.espada?'Sí':'No')+' · Armadura: '+(inv.armadura?'Sí':'No')+'</p>'+'<div class="rej">'+cas('Madera',inv.madera,arboles[0])+cas('Piedra',inv.piedra,rocas[0])+cas('Ramas',inv.ramas,rama)+cas('Piedritas',inv.piedritas,chicas[0])+cas('Semillas',inv.semillas)+cas('Bayas',inv.bayas,baya)+cas('Carne',inv.carne)+cas('Flechas',inv.flechas)+cas('Arco',inv.arco?'Sí':'No')+cas('Hacha',inv.hacha?'Sí':'No',hachaImg)+cas('Pico',inv.pico?'Sí':'No',picoImg)+'</div><button id="comer"'+(inv.bayas?'':' disabled')+'>Comer bayas</button><button id="asada"'+(inv.carne?'':' disabled')+'>Comer carne</button><h3>Fabricar</h3>'+lista('f_arco','Arco',{ramas:3,madera:2},!inv.arco&&paga({ramas:3,madera:2}))+lista('f_flechas','5 flechas',{ramas:1,piedritas:1},paga({ramas:1,piedritas:1}))+lista('f_hacha','Hacha',herr,!inv.hacha&&paga(herr))+lista('f_pico','Pico',herr,!inv.pico&&paga(herr)));
+  if (forja) for (const k in obj) $('h_'+k).onclick = () => { cobra(obj[k]); if (k === 'hierro') inv.hierro++; else inv[k] = true; hud(); mochila(); };
   $('asada').onclick = () => { inv.carne--; st.hambre = Math.min(100,st.hambre+40); hud(); mochila(); };
   $('f_arco').onclick = () => { cobra({ramas:3,madera:2}); inv.arco = true; hud(); mochila(); };
   $('f_flechas').onclick = () => { cobra({ramas:1,piedritas:1}); inv.flechas += 5; hud(); mochila(); };
   $('comer').onclick = () => { inv.bayas--; st.hambre = Math.min(100,st.hambre+20); st.sed = Math.min(100,st.sed+15); hud(); mochila(); };
   for (const k of ['hacha','pico']) $('f_'+k).onclick = () => { cobra(herr); inv[k] = true; p.usa = k === 'hacha' ? hachaImg : picoImg; hud(); mochila(); };
 }
-const obras = {cabana:['Cabaña',{madera:12,piedra:6}], fogata:['Fogata',{madera:3,piedritas:2}]};
+const obras = {cabana:['Cabaña',{madera:12,piedra:6}], fogata:['Fogata',{madera:3,piedritas:2}], muralla:['Muralla',{piedra:4}], herreria:['Herrería',{piedra:10,madera:5}]};
 function construir(){
   abrir('Construir', Object.keys(obras).map(k => lista('o_'+k,obras[k][0],obras[k][1],paga(obras[k][1]))).join(''));
   for (const k in obras) $('o_'+k).onclick = () => {
-    const x = p.x, y = p.y-60;
+    const x = k === 'muralla' ? p.x+p.mira*40 : p.x, y = k === 'muralla' ? p.y : p.y-60;
     if (agua(x,y,60)) return aviso('Muy cerca del agua');
     $('panel').style.display = 'none';
-    if (objs.some(o => (o.type === 'arbol' || o.type === 'piedra' || obras[o.type]) && Math.hypot(o.x-x,o.y-y) < 55)) return aviso('Despeja el lugar primero');
+    if (objs.some(o => (o.type === 'arbol' || o.type === 'piedra' || obras[o.type]) && Math.hypot(o.x-x,o.y-y) < (k === 'muralla' ? 30 : 55))) return aviso('Despeja el lugar primero');
     cobra(obras[k][1]); poner(cosa(k,x,y)); hud();
   };
 }
 $('mochila').addEventListener('click', mochila);
 $('construir').addEventListener('click', construir);
-$('aldea').addEventListener('click', () => { const n = obrasHechas().filter(o => o.type === 'cabana').length; abrir('Tu aldea', '<p>Rango: Alcalde</p><p>Cabañas: '+n+'</p><p>Aldeanos: 0 (llegarán en una próxima versión)</p>'); });
+$('aldea').addEventListener('click', () => { const n = obrasHechas().filter(o => o.type === 'cabana').length; abrir('Tu aldea', '<p>Rango: '+(n >= 10 ? 'Rey' : n >= 4 ? 'Señor' : 'Alcalde')+'</p><p>Cabañas: '+n+'</p><p>Aldeanos: '+n+' (uno por cabaña)</p><p>4 cabañas: Señor. 10 cabañas: Rey.</p>'); });
 
 const st = {salud:100, hambre:100, sed:100, energia:100, calor:100};
 let hora = 480, dia = 1, jugando = false, cuadro = 0;
@@ -323,9 +344,9 @@ $('continuar').onclick = () => {
 };
 
 /* ---------- ANIMALES Y ARCO ---------- */
-const nuevoAnimal = t => ({t, x:az(0,MAP), y:az(0,MAP), dx:0, dy:0, reloj:0, hp: t === 'ciervo' ? 2 : 1});
+const nuevoAnimal = t => ({t, x:az(0,MAP), y:az(0,MAP), dx:0, dy:0, reloj:0, hp: t === 'bandido' ? 3 : t === 'ciervo' ? 2 : 1});
 const fauna = [], tiros = [];
-for (let i=0;i<30;i++) fauna.push(nuevoAnimal(i%2 ? 'ciervo' : 'conejo'));
+for (let i=0;i<38;i++) fauna.push(nuevoAnimal(i >= 30 ? 'bandido' : i%2 ? 'ciervo' : 'conejo'));
 function reubicar(a){ const an = az(0,7), d = az(350,1200); a.x = Math.max(0,Math.min(MAP,p.x+Math.cos(an)*d)); a.y = Math.max(0,Math.min(MAP,p.y+Math.sin(an)*d)); }
 fauna.forEach(reubicar);
 function animales(){
@@ -333,18 +354,29 @@ function animales(){
     const d = Math.hypot(a.x-p.x, a.y-p.y);
     if (d > 1600){ reubicar(a); continue; }
     if (d > 700) continue;
-    if (d < 110){ const v = a.t === 'conejo' ? 2.4 : 2; a.dx = (a.x-p.x)/(d||1)*v; a.dy = (a.y-p.y)/(d||1)*v; a.reloj = 40; }
+    if (a.t === 'bandido' && d < 220){ a.dx = d > 22 ? (p.x-a.x)/d*1.6 : 0; a.dy = d > 22 ? (p.y-a.y)/d*1.6 : 0; a.reloj = 20; if (d < 28) st.salud = Math.max(0, st.salud - (inv.armadura ? .04 : .1)); }
+    else if (a.t !== 'bandido' && d < 110){ const v = a.t === 'conejo' ? 2.4 : 2; a.dx = (a.x-p.x)/(d||1)*v; a.dy = (a.y-p.y)/(d||1)*v; a.reloj = 40; }
     else if (--a.reloj <= 0){ a.reloj = az(60,180); const quieto = Math.random() < .5; a.dx = quieto ? 0 : az(-.7,.7); a.dy = quieto ? 0 : az(-.7,.7); }
-    if (!agua(a.x+a.dx,a.y+a.dy,10)){ a.x = Math.max(0,Math.min(MAP,a.x+a.dx)); a.y = Math.max(0,Math.min(MAP,a.y+a.dy)); } else a.reloj = 0;
+    if (!solido(a.x+a.dx,a.y+a.dy)){ a.x = Math.max(0,Math.min(MAP,a.x+a.dx)); a.y = Math.max(0,Math.min(MAP,a.y+a.dy)); } else a.reloj = 0;
   }
   for (let i=tiros.length-1;i>=0;i--){
     const f = tiros[i]; f.x += f.dx; f.y += f.dy;
     const a = fauna.find(a => Math.hypot(a.x-f.x, a.y-f.y) < 18);
     if (a){
       tiros.splice(i,1);
-      if (--a.hp <= 0){ const n = a.t === 'ciervo' ? 3 : 1; inv.carne += n; aviso('+'+n+' carne'); fauna.splice(fauna.indexOf(a),1); const otro = nuevoAnimal(a.t); reubicar(otro); fauna.push(otro); hud(); }
+      golpear(a,1);
     } else if (--f.vida <= 0) tiros.splice(i,1);
   }
+}
+function golpear(a,dano){
+  a.hp -= dano; if (a.hp > 0) return aviso('Le diste');
+  if (a.t === 'bandido'){ inv.monedas += 6; aviso('+6 monedas'); } else { const n = a.t === 'ciervo' ? 3 : 1; inv.carne += n; aviso('+'+n+' carne'); }
+  fauna.splice(fauna.indexOf(a),1); const otro = nuevoAnimal(a.t); reubicar(otro); fauna.push(otro); hud();
+}
+function comerciar(){
+  const tratos = [['Vender 5 madera por 3 monedas',{madera:5},{monedas:3}],['Vender 5 piedra por 4 monedas',{piedra:5},{monedas:4}],['Vender 1 carne por 3 monedas',{carne:1},{monedas:3}],['Comprar 5 flechas por 4 monedas',{monedas:4},{flechas:5}],['Comprar 2 semillas por 2 monedas',{monedas:2},{semillas:2}],['Comprar 1 hierro por 8 monedas',{monedas:8},{hierro:1}]];
+  abrir('Comerciante', '<p>Monedas: '+inv.monedas+'</p>'+tratos.map((t,i) => '<div class="fila"><span>'+t[0]+'</span><button id="t'+i+'"'+(paga(t[1])?'':' disabled')+'>Trato</button></div>').join(''));
+  tratos.forEach((t,i) => $('t'+i).onclick = () => { cobra(t[1]); for (const k in t[2]) inv[k] += t[2][k]; hud(); comerciar(); });
 }
 function disparar(){
   if (!inv.arco) return aviso('Fabrica un arco en el inventario');
@@ -357,10 +389,15 @@ function disparar(){
   tiros.push({x:p.x, y:p.y, dx:dx*9, dy:dy*9, vida:32});
 }
 $('disparar').addEventListener('pointerdown', disparar);
+function figura(ropa,gorro){
+  bola(ctx,0,14,10,3,'rgba(0,0,0,.35)'); linea(ctx,[-3,4,-4,13],'#33261b',4); linea(ctx,[3,4,4,13],'#33261b',4);
+  bola(ctx,0,-3,7,10,ropa); bola(ctx,0,-18,5,5.5,'#d9a27e'); bola(ctx,0,-22,6,3.5,gorro);
+}
 function animal(a,x,y){
   ctx.save(); ctx.translate(x,y); ctx.scale(a.dx < 0 ? -1 : 1, 1);
   const s = a.dx || a.dy ? Math.sin(Date.now()/90)*3 : 0;
-  if (a.t === 'ciervo'){
+  if (a.t === 'bandido'){ figura('#5a2626','#222'); linea(ctx,[7,-6,18,-20],'#cfd3d8',2.5); }
+  else if (a.t === 'ciervo'){
     bola(ctx,0,12,17,4,'rgba(0,0,0,.35)');
     for (const [px,m] of [[-9,s],[-5,-s],[7,-s],[11,s]]) linea(ctx,[px,0,px+m,12],'#4a2f1c',2.5);
     bola(ctx,0,-2,15,8,'#8a5a34'); bola(ctx,-13,-3,4,4,'#e8dcc4');
@@ -382,8 +419,8 @@ function update(){
   if (Math.floor(p.x/Z)+','+Math.floor(p.y/Z) !== zonaActual) cargarZona();
   if (cuadro % 20 === 1) mapa($('mini'), 1.2);
   const nx = Math.max(0, Math.min(MAP, p.x + dir.x*3)), ny = Math.max(0, Math.min(MAP, p.y + dir.y*3));
-  if (!agua(nx,p.y)) p.x = nx;
-  if (!agua(p.x,ny)) p.y = ny;
+  if (!solido(nx,p.y)) p.x = nx;
+  if (!solido(p.x,ny)) p.y = ny;
   if (dir.x || dir.y){ p.paso += .25; if (dir.x) p.mira = dir.x < 0 ? -1 : 1; } else p.paso = 0;
   if (espera > 0) espera--;
   if (p.accion > 0) p.accion--;
@@ -451,12 +488,24 @@ function draw(){
   for (const o of ver) if (o.type === 'baya') pintar(baya,o.x-cx-13,o.y-cy-11); else if (suelo(o)) pintar(o.type === 'rama' ? rama : chicas[o.v%2], o.x-cx-(o.type === 'rama' ? 18 : 7), o.y-cy-(o.type === 'rama' ? 12 : 7));
   const altos = ver.filter(o => !suelo(o)); altos.push({type:'yo', y:p.y});
   for (const a of fauna) if (a.x-cx > -40 && a.y-cy > -40 && a.x-cx < W+40 && a.y-cy < H+40) altos.push({type:'fauna', y:a.y, a});
+  for (let i=Math.floor(cx/Z); i<=Math.floor((cx+W)/Z); i++) for (let j=Math.floor(cy/Z); j<=Math.floor((cy+H)/Z); j++){ const t = sitio(i,j); if (t) altos.push(...t.l); }
+  for (const o of ver) if (o.type === 'cabana') altos.push({type:'npc', x:o.x+50, y:o.y+30});
   altos.sort((a,b) => a.y-b.y);
   for (const o of altos){
     if (o.type === 'fauna'){ animal(o.a, o.a.x-cx, o.a.y-cy); continue; }
     if (o.type === 'yo'){ personaje(p.x-cx, p.y-cy); continue; }
     const x = o.x-cx + (o.golpe ? Math.sin(o.golpe*2)*3 : 0), y = o.y-cy;
-    if (o.type === 'cabana'){
+    if (o.type === 'npc'){ ctx.save(); ctx.translate(x,y); figura('#2f4f7a','#8a6a2a'); ctx.restore(); }
+    else if (o.type === 'muralla' || o.type === 'torre'){
+      const w = o.type === 'torre' ? 90 : 42, a = o.type === 'torre' ? 120 : 34;
+      ctx.fillStyle = '#85837d'; ctx.fillRect(x-w/2,y-a+10,w,a);
+      for (let k=0;k<w;k+=w/3) ctx.fillRect(x-w/2+k,y-a,w/6,12);
+      for (let k=y-a+20;k<y+10;k+=11) linea(ctx,[x-w/2+2,k,x+w/2-2,k],'#5e5c57',1);
+      if (o.type === 'torre'){ ctx.fillStyle = '#2b1a0e'; ctx.fillRect(x-12,y-22,24,32); ctx.fillStyle = '#b3322a'; ctx.fillRect(x,y-a-24,22,13); linea(ctx,[x,y-a,x,y-a-24],'#333',2); }
+    } else if (o.type === 'herreria'){
+      ctx.fillStyle = '#5b5652'; ctx.fillRect(x-30,y-16,60,42); ctx.fillStyle = '#3a2416'; ctx.fillRect(x-36,y-28,72,14);
+      bola(ctx,x-12,y+10,10,9,'#f2781f'); ctx.fillStyle = '#222'; ctx.fillRect(x+6,y+8,20,7); ctx.fillRect(x+12,y+15,8,11);
+    } else if (o.type === 'cabana'){
       bola(ctx,x,y+30,58,12,'rgba(0,0,0,.35)');
       for (let k=0;k<5;k++){ linea(ctx,[x-44,y-12+k*9,x+44,y-12+k*9],'#7d5533',9); linea(ctx,[x-44,y-15+k*9,x+44,y-15+k*9],'#a57a4c',2); }
       ctx.fillStyle = '#35200f'; ctx.fillRect(x-10,y,20,30);
@@ -497,14 +546,17 @@ function mapa(lz, radio){
   if (radio){
     const tono = {arbol:['#12300f',3], piedra:['#c9c9c4',2], baya:['#e0528a',1.5], rama:['#a9743f',1], piedrita:['#999',1]};
     for (const o of objs){ const t = tono[o.type], x = (o.x-x0)*k, y = (o.y-y0)*k; if (t && x>0 && y>0 && x<W && y<W) bola(g,x,y,t[1],t[1],t[0]); }
-    for (const a of fauna) bola(g,(a.x-x0)*k,(a.y-y0)*k,4,4, a.t === 'ciervo' ? '#ffb347' : '#fff3c4');
+    for (const a of fauna) bola(g,(a.x-x0)*k,(a.y-y0)*k,4,4, a.t === 'bandido' ? '#ff2020' : a.t === 'ciervo' ? '#ffb347' : '#fff3c4');
+  }
+  for (let i=Math.floor(Math.max(0,x0)/Z); i<Math.min(N,(x0+lado)/Z); i++) for (let j=Math.floor(Math.max(0,y0)/Z); j<Math.min(N,(y0+lado)/Z); j++){
+    const t = sitio(i,j); if (t){ const r = t.tipo === 'castillo' ? 6 : 4; g.fillStyle = t.tipo === 'castillo' ? '#d040e0' : '#ffe14d'; g.fillRect((t.x-x0)*k-r,(t.y-y0)*k-r,r*2,r*2); }
   }
   for (const o of obrasHechas()){ g.fillStyle = o.type === 'cabana' ? '#f0d9a0' : '#f2781f'; g.fillRect((o.x-x0)*k-3,(o.y-y0)*k-3,6,6); }
   bola(g,(p.x-x0)*k,(p.y-y0)*k,W/34,W/34,'#fff'); bola(g,(p.x-x0)*k,(p.y-y0)*k,W/55,W/55,'#e0263a');
 }
 $('mini').addEventListener('click', () => {
   if (!jugando) return;
-  abrir('Mapa del mundo', '<canvas id="grande" width="700" height="700"></canvas><p>Punto rojo: tú estás aquí. Azul: agua. Verde oscuro: bosque tupido.</p>');
+  abrir('Mapa del mundo', '<canvas id="grande" width="700" height="700"></canvas><p>Punto rojo: tú estás aquí. Azul: agua. Amarillo: aldeas. Morado: castillos. Verde oscuro: bosque tupido.</p>');
   mapa($('grande'), 0);
 });
 while (agua(p.x,p.y,40)) p.x = (p.x+60)%MAP;
